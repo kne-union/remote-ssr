@@ -1,3 +1,4 @@
+const os = require('os');
 const path = require('path');
 const { createRequire } = require('module');
 
@@ -46,6 +47,13 @@ const resolveBaseUrl = (preset, explicitBaseUrl) => {
   return ensureSlash(url);
 };
 
+// 磁盘缓存默认写入系统临时目录；cache === false 关闭。传入 cacheDir 时覆盖默认目录
+const resolveCacheDir = (options = {}) => {
+  if (options.cache === false) return null;
+  if (typeof options.cacheDir === 'string' && options.cacheDir) return options.cacheDir;
+  return path.join(os.tmpdir(), 'kne-remote-ssr');
+};
+
 const escapeHtml = value =>
   String(value == null ? '' : value)
     .replace(/&/g, '&amp;')
@@ -61,5 +69,6 @@ module.exports = {
   tryRequire,
   ensureSlash,
   resolveBaseUrl,
+  resolveCacheDir,
   escapeHtml
 };
