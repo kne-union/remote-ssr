@@ -12,6 +12,7 @@ const inlineCss = async (urls = [], fetchImpl = global.fetch) => {
     const texts = await Promise.all(
       urls.map(async url => {
         const res = await fetchImpl(url);
+        if (typeof res === 'string') return res;
         if (!res || !res.ok) throw new Error(`${res && res.status ? res.status : ''} ${url}`);
         return res.text();
       })

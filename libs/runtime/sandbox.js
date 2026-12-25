@@ -19,6 +19,8 @@ const createSandbox = ({ baseUrl, fetchImpl, cacheDir, timeoutMs = 15000, pixelR
 
   const memCache = new Map();
   const cssLinks = new Set();
+  const loadedCss = new Set();
+  const cssSnapshots = new Map();
   const loadedChunks = new Set();
   const pending = new Set();
   const errors = [];
@@ -116,12 +118,12 @@ const createSandbox = ({ baseUrl, fetchImpl, cacheDir, timeoutMs = 15000, pixelR
             const previousEntry = currentEntry;
             currentEntry = url;
             try {
-              vm.runInContext(code, ctx, { filename: url });
+              runInContext(code, url);
             } finally {
               currentEntry = previousEntry;
             }
           } else {
-            vm.runInContext(code, ctx, { filename: url });
+            runInContext(code, url);
           }
           this.dispatchEvent(new win.Event('load'));
         })
@@ -144,16 +146,49 @@ const createSandbox = ({ baseUrl, fetchImpl, cacheDir, timeoutMs = 15000, pixelR
       const url = new URL(value, currentEntry).href;
       origLinkHref.set.call(this, url);
       cssLinks.add(url);
+      loadedCss.add(url);
       setImmediate(() => this.dispatchEvent(new win.Event('load')));
     }
   });
 
-  const runInContext = (code, filename) => vm.runInContext(code, ctx, { filename });
+  // webpack mini-css 在 chunk 首次加载后把 installed 标成 0，之后即使 DOM 里的 link 被清掉也不会再插入。
+  // 热渲染会 reset stylesheet，所以要在 runtime 里：已安装但页面上找不到对应 link 时，重新走一次插入。
+  const reviveMiniCssIfLinksRemoved = code =>
+    code.replace(
+      /(?:var )?([A-Za-z_$][\w$]*)=\{(\d+):0\};([A-Za-z_$][\w$]*)\.f\.miniCss=\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)=>\{\1\[\4\]\?\5\.push\(\1\[\4\]\):0!==\1\[\4\]&&/g,
+      (match, installed, seed, runtime, chunk, promises) => {
+        const prefix = match.startsWith('var ') ? 'var ' : '';
+        // miniCss 形参可能和 runtime 同名（如 a.f.miniCss=(a,r)=>），必须先把 runtime 存到不会被遮蔽的变量。
+        return `${prefix}${installed}={${seed}:0};var __rsRT${seed}=${runtime};${runtime}.f.miniCss=(${chunk},${promises})=>{if(${installed}[${chunk}]===0){try{var __rsFile=__rsRT${seed}.miniCssF(${chunk}),__rsUrl=__rsRT${seed}.p+__rsFile,__rsFound=false,__rsLinks=document.getElementsByTagName("link");for(var __rsI=0;__rsI<__rsLinks.length;__rsI++){var __rsHref=__rsLinks[__rsI].getAttribute("data-href")||__rsLinks[__rsI].getAttribute("href");if("stylesheet"===__rsLinks[__rsI].rel&&(__rsHref===__rsFile||__rsHref===__rsUrl)){__rsFound=true;break}}if(!__rsFound)${installed}[${chunk}]=void 0}catch(__rsErr){}}${installed}[${chunk}]?${promises}.push(${installed}[${chunk}]):0!==${installed}[${chunk}]&&`;
+      }
+    );
+
+  const runInContext = (code, filename) => vm.runInContext(reviveMiniCssIfLinksRemoved(code), ctx, { filename });
 
   const waitForPending = async () => {
     for (let i = 0; i < 10; i++) {
       if (!pending.size) break;
       await Promise.allSettled([...pending]);
+    }
+  };
+
+  // 热渲染之间清掉上一次页面状态。脚本已 eval 过，不能删；样式 link 若组件不再二次插入，
+  // 由 restoreCssLinks 按本轮 token 快照补回，避免 CSS 集合跨报告膨胀。
+  const resetRender = () => {
+    const doc = win.document;
+    doc.body.innerHTML = '';
+    [...doc.head.querySelectorAll('style, link[rel="stylesheet"]')].forEach(node => node.remove());
+    [...doc.body.querySelectorAll('style, link[rel="stylesheet"]')].forEach(node => node.remove());
+    cssLinks.clear();
+  };
+
+  const restoreCssLinks = urls => {
+    const doc = win.document;
+    for (const url of urls || []) {
+      if (!url || cssLinks.has(url)) continue;
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = url;
     }
   };
 
@@ -169,6 +204,8 @@ const createSandbox = ({ baseUrl, fetchImpl, cacheDir, timeoutMs = 15000, pixelR
     ctx,
     baseUrl: rootUrl,
     cssLinks,
+    loadedCss,
+    cssSnapshots,
     loadedChunks,
     errors,
     fetchImpl: fetchTextImpl,
@@ -178,6 +215,8 @@ const createSandbox = ({ baseUrl, fetchImpl, cacheDir, timeoutMs = 15000, pixelR
       currentEntry = entry;
     },
     waitForPending,
+    resetRender,
+    restoreCssLinks,
     close
   };
 };

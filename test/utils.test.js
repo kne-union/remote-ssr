@@ -1,5 +1,8 @@
 const assert = require('assert');
+const os = require('os');
+const path = require('path');
 const { stableStringify, getCacheKey, normalizeContainerName, resolveBaseUrl, createHostRequire } = require('../index');
+const { resolveCacheDir } = require('../libs/utils');
 const { createShareScope } = require('../libs/runtime/shareScope');
 const { ERROR_CODES, RemoteSsrError } = require('../libs/errors');
 const { createThemeCss, parseColor } = require('../libs/render/theme');
@@ -19,6 +22,13 @@ describe('utils 与 shareScope', () => {
 
   it('normalizeContainerName 推导 Webpack 5 容器全局名', () => {
     assert.strictEqual(normalizeContainerName('components-core', '0.7.20'), 'components_core_0_7_20');
+  });
+
+  it('resolveCacheDir 默认写入临时目录，cache: false 关闭', () => {
+    assert.strictEqual(resolveCacheDir(), path.join(os.tmpdir(), 'kne-remote-ssr'));
+    assert.strictEqual(resolveCacheDir({ cache: true }), path.join(os.tmpdir(), 'kne-remote-ssr'));
+    assert.strictEqual(resolveCacheDir({ cache: false, cacheDir: '/tmp/custom' }), null);
+    assert.strictEqual(resolveCacheDir({ cacheDir: '/tmp/custom' }), '/tmp/custom');
   });
 
   it('resolveBaseUrl 按 preset 模板解析 remoteEntry 目录', () => {

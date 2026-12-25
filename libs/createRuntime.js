@@ -1,5 +1,5 @@
 const { ERROR_CODES, RemoteSsrError } = require('./errors');
-const { createHostRequire, normalizeContainerName, resolveBaseUrl } = require('./utils');
+const { createHostRequire, normalizeContainerName, resolveBaseUrl, resolveCacheDir, stableStringify } = require('./utils');
 const { installGlobals } = require('./runtime/globals');
 const { createShareScope } = require('./runtime/shareScope');
 const { createSandbox } = require('./runtime/sandbox');
@@ -12,10 +12,35 @@ const { DEFAULT_THEME_TOKEN } = require('./render/theme');
 
 let currentRuntime = null;
 
+const runtimeFingerprint = (options = {}) =>
+  stableStringify({
+    hostRoot: options.hostRoot || process.cwd(),
+    preset: options.preset || null,
+    shared: options.shared || null,
+    cacheDir: resolveCacheDir(options),
+    timeoutMs: options.timeoutMs || null,
+    maxPrewarmRounds: options.maxPrewarmRounds || 3,
+    baseUrl: options.baseUrl || null,
+    entryUrl: options.entryUrl || null,
+    entryFileName: options.entryFileName || null,
+    themeToken: options.themeToken === undefined ? null : options.themeToken,
+    locale: options.locale === undefined ? null : options.locale,
+    viewportWidth: options.viewportWidth || null,
+    viewportHeight: options.viewportHeight || null,
+    pixelRatio: options.pixelRatio || null,
+    canvasFormat: options.canvasFormat || null
+  });
+
 // jsdom / global.window 是进程级资源，单进程只持有一个 Runtime 单例
 const createRuntime = async (options = {}) => {
-  if (currentRuntime) return currentRuntime;
-  const { hostRoot = process.cwd(), preset, shared, fetchImpl, cacheDir, timeoutMs, maxPrewarmRounds = 3 } = options;
+  if (currentRuntime) {
+    if (currentRuntime.fingerprint !== runtimeFingerprint(options)) {
+      throw new RemoteSsrError(ERROR_CODES.INVALID_OPTIONS, '当前进程已有不同配置的 Runtime，请先 dispose 或改用 createPool');
+    }
+    return currentRuntime;
+  }
+  const { hostRoot = process.cwd(), preset, shared, fetchImpl, timeoutMs, maxPrewarmRounds = 3 } = options;
+  const cacheDir = resolveCacheDir(options);
   if (!preset || !preset.remotes || !Object.keys(preset.remotes).length) {
     throw new RemoteSsrError(ERROR_CODES.INVALID_OPTIONS, 'createRuntime 需要带 remotes 的 preset');
   }
@@ -53,9 +78,23 @@ const createRuntime = async (options = {}) => {
     const containers = new Map();
     const loaded = await loadContainer({ sandbox, remote, version, entryUrl, shareScope });
     containers.set(loaded.containerName, loaded.container);
+    sandbox.bootstrapCss = [...sandbox.cssLinks];
+
+    let taskChain = Promise.resolve();
+    let exclusiveDepth = 0;
+    const enqueue = task => {
+      const next = taskChain.then(task, task);
+      taskChain = next.then(
+        () => {},
+        () => {}
+      );
+      return next;
+    };
+    const run = task => (exclusiveDepth ? Promise.resolve().then(task) : enqueue(task));
 
     const runtime = {
       options,
+      fingerprint: runtimeFingerprint(options),
       preset,
       React,
       RL,
@@ -63,24 +102,54 @@ const createRuntime = async (options = {}) => {
       shareScope,
       missingShared: missing,
       containers,
-      load: (token, loadOptions) => prewarmToken(RL, token, loadOptions),
-      render: (element, renderOptions = {}) =>
-        renderElement({
-          element,
-          RL,
-          hostRequire,
-          sandbox,
-          maxPrewarmRounds,
-          fetchImpl,
-          themeToken: options.themeToken === undefined ? DEFAULT_THEME_TOKEN : options.themeToken,
-          locale: options.locale === undefined ? DEFAULT_LOCALE : options.locale,
-          viewportWidth: options.viewportWidth === undefined ? 1280 : options.viewportWidth,
-          ...renderOptions
+      exclusive: fn =>
+        enqueue(async () => {
+          exclusiveDepth += 1;
+          try {
+            return await fn();
+          } finally {
+            exclusiveDepth -= 1;
+          }
         }),
+      beginRender: cssKey =>
+        run(() => {
+          sandbox.resetRender();
+          sandbox.restoreCssLinks(sandbox.bootstrapCss);
+          if (cssKey) sandbox.restoreCssLinks(sandbox.cssSnapshots.get(cssKey));
+          sandbox.activeCssKey = cssKey || '';
+          sandbox.renderPrepared = true;
+        }),
+      load: (token, loadOptions) =>
+        run(async () => {
+          const before = new Set(sandbox.loadedCss);
+          const mod = await prewarmToken(RL, token, loadOptions);
+          await sandbox.waitForPending();
+          const urls = new Set(sandbox.cssSnapshots.get(token) || []);
+          for (const url of sandbox.loadedCss) {
+            if (!before.has(url)) urls.add(url);
+          }
+          if (urls.size) sandbox.cssSnapshots.set(token, [...urls]);
+          return mod;
+        }),
+      render: (element, renderOptions = {}) =>
+        run(() =>
+          renderElement({
+            element,
+            RL,
+            hostRequire,
+            sandbox,
+            maxPrewarmRounds,
+            fetchImpl,
+            themeToken: options.themeToken === undefined ? DEFAULT_THEME_TOKEN : options.themeToken,
+            locale: options.locale === undefined ? DEFAULT_LOCALE : options.locale,
+            viewportWidth: options.viewportWidth === undefined ? 1280 : options.viewportWidth,
+            ...renderOptions
+          })
+        ),
       collectCss: async () => {
         await sandbox.waitForPending();
         const links = [...sandbox.cssLinks];
-        return { links, text: await inlineCss(links, fetchImpl || sandbox.fetchImpl) };
+        return { links, text: await inlineCss(links, sandbox.fetchText) };
       },
       getContainer: (targetRemote, targetVersion) => containers.get(normalizeContainerName(targetRemote, targetVersion)),
       dispose: () => {

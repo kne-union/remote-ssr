@@ -1,4 +1,5 @@
 const { createRuntime, getRuntime, resetRuntime } = require('./libs/createRuntime');
+const { createPool } = require('./libs/createPool');
 const { renderRemote } = require('./libs/renderRemote');
 const { createDocument } = require('./libs/render/document');
 const { inlineCss, collectHostCss } = require('./libs/render/css');
@@ -9,6 +10,7 @@ module.exports = {
   createRuntime,
   getRuntime,
   resetRuntime,
+  createPool,
   renderRemote,
   createDocument,
   inlineCss,
