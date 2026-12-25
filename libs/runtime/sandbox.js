@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { JSDOM } = require('jsdom');
 const { ERROR_CODES, RemoteSsrError } = require('../errors');
 const { ensureSlash } = require('../utils');
+const { installCanvasShim } = require('./canvas');
 
 // 用 jsdom 提供 DOM API，只劫持 script.src / link.href 两个 setter，
 // 避免手写假 DOM 时 components-core 的 querySelectorAll / 'WebkitAnimation' in style 等初始化失败
@@ -73,6 +74,7 @@ const createSandbox = ({ baseUrl, fetchImpl, cacheDir, timeoutMs = 15000 } = {})
     pretendToBeVisual: true
   });
   const win = dom.window;
+  const restoreCanvas = installCanvasShim(win);
   const ctx = dom.getInternalVMContext();
   // Webpack 5 的 remoteEntry 用 document.currentScript.src 推导自身 publicPath；
   // 多 remote 时必须指向当前正在 eval 的 entry，否则嵌套 remote 的 chunk 会拼到错误目录
@@ -155,6 +157,7 @@ const createSandbox = ({ baseUrl, fetchImpl, cacheDir, timeoutMs = 15000 } = {})
   };
 
   const close = () => {
+    restoreCanvas();
     dom.window.close();
   };
 

@@ -2,6 +2,7 @@ const { ERROR_CODES, RemoteSsrError } = require('../errors');
 const { instrumentCache, prewarmToken } = require('../loader/prewarm');
 const { inlineCss } = require('./css');
 const { createThemeCss, DEFAULT_THEME_TOKEN } = require('./theme');
+const { inlineCanvasAsImages } = require('../runtime/canvas');
 
 const DEFAULT_LOCALE = 'zh_CN';
 
@@ -55,9 +56,34 @@ const renderWithEffects = async ({ element, React, StyleProvider, hostRequire, s
         html = current;
       }
     }
+    // 远程 ECharts 核心库是异步 script 注入的，需等 chunk 落定并完成首帧绘制后再导出 canvas
+    await sandbox.waitForPending();
+    // chunk 落定后 React effect 才可能挂载 ECharts，再等一轮 DOM 稳定（最多 1.5s）
+    for (let i = 0; i < 60; i++) {
+      await delay(25);
+      const current = container.innerHTML;
+      if (current === html && container.querySelector('[_echarts_instance_]')) break;
+      html = current;
+    }
+    if (container.querySelector('[_echarts_instance_]')) {
+      let stable = 0;
+      let previous = 0;
+      for (let i = 0; i < 60; i++) {
+        await delay(50);
+        const count = container.querySelectorAll('canvas').length;
+        if (count && count === previous) stable++;
+        else stable = 0;
+        previous = count;
+        if (stable >= 4 && i >= 6) break;
+      }
+    }
+    // 把 jsdom 中真实绘制的 canvas（ECharts 等）异步导出为 base64 PNG <img>，
+    // 这样最终 HTML 是纯静态图片，Prince 等排版引擎无需处理 canvas。
+    const chartImages = inlineCanvasAsImages(doc);
+    if (chartImages) html = container.innerHTML;
     // unmount 可能清理 StyleProvider 的缓存关联，需在卸载前提取 cssinjs
     const cssinjsCss = extractStyle(styleCache, true);
-    return { html, cssinjsCss };
+    return { html, cssinjsCss, chartImages };
   } finally {
     root.unmount();
     container.remove();
@@ -66,7 +92,7 @@ const renderWithEffects = async ({ element, React, StyleProvider, hostRequire, s
   }
 };
 
-const renderElement = async ({ element, RL, hostRequire, sandbox, hostCss = '', prewarm = [], maxPrewarmRounds = 3, inlineRemoteCss = true, fetchImpl, renderMode = 'string', themeToken = DEFAULT_THEME_TOKEN, locale = DEFAULT_LOCALE }) => {
+const renderElement = async ({ element, RL, hostRequire, sandbox, hostCss = '', prewarm = [], maxPrewarmRounds = 3, inlineRemoteCss = true, fetchImpl, renderMode = 'string', themeToken = DEFAULT_THEME_TOKEN, locale = DEFAULT_LOCALE, viewportWidth = 1280 }) => {
   if (renderMode !== 'string' && renderMode !== 'effects') {
     throw new RemoteSsrError(ERROR_CODES.INVALID_OPTIONS, `不支持的 renderMode: ${renderMode}`);
   }
@@ -96,6 +122,7 @@ const renderElement = async ({ element, RL, hostRequire, sandbox, hostCss = '', 
   let html = '';
   let styleCache = null;
   let cssinjsCss = null;
+  let chartImages = 0;
   let rounds = 0;
 
   try {
@@ -119,6 +146,7 @@ const renderElement = async ({ element, RL, hostRequire, sandbox, hostCss = '', 
       });
       html = effectResult.html;
       cssinjsCss = effectResult.cssinjsCss;
+      chartImages = effectResult.chartImages || 0;
     } else {
       for (let round = 1; round <= maxPrewarmRounds; round++) {
         rounds = round;
@@ -156,7 +184,9 @@ const renderElement = async ({ element, RL, hostRequire, sandbox, hostCss = '', 
     .map(node => node.textContent)
     .filter(Boolean)
     .join('\n');
-  const css = [hostCss, remoteCssText, themeCss, headCss, cssinjsCss].filter(Boolean).join('\n');
+  // 远程 CSS Modules 放在 cssinjs / head 动态样式之后：antd Flex 等 reset（`.ant-flex{padding:0}`）
+  // 与模块类选择器特异性相同，后出现的模块 padding/margin 才能覆盖 reset，与浏览器级联一致。
+  const css = [hostCss, themeCss, headCss, cssinjsCss, remoteCssText].filter(Boolean).join('\n');
 
   return {
     html,
@@ -168,11 +198,13 @@ const renderElement = async ({ element, RL, hostRequire, sandbox, hostCss = '', 
     remoteCssText,
     inlineRemoteCss,
     renderMode,
+    viewportWidth,
     stats: {
       durationMs: Date.now() - t0,
       chunksLoaded: sandbox.loadedChunks.size,
       prewarmRounds: rounds,
-      remoteCssCount: remoteCssLinks.length
+      remoteCssCount: remoteCssLinks.length,
+      chartImages
     },
     warnings
   };

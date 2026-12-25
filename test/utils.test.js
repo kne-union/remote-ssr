@@ -3,6 +3,9 @@ const { stableStringify, getCacheKey, normalizeContainerName, resolveBaseUrl, cr
 const { createShareScope } = require('../libs/runtime/shareScope');
 const { ERROR_CODES, RemoteSsrError } = require('../libs/errors');
 const { createThemeCss, parseColor } = require('../libs/render/theme');
+const { createDocument, normalizeCssForViewport } = require('../libs/render/document');
+const { installLayoutShim } = require('../libs/runtime/layout');
+const { JSDOM } = require('jsdom');
 
 const HOST_ROOT = '/Users/linzhipeng/Documents/Github/ai-interview-flowup';
 
@@ -65,5 +68,52 @@ describe('utils 与 shareScope', () => {
     assert.deepStrictEqual(parseColor('rgb(64, 150, 255)'), [64, 150, 255]);
     assert.strictEqual(createThemeCss({ bodyClassName: '' }), '');
     assert.strictEqual(createThemeCss({ bodyClassName: 'container', themeToken: null }), '');
+  });
+
+  it('installLayoutShim 为 jsdom 提供桌面视口宽度，避免报告误判移动端', () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="measure"></div></body></html>');
+    const win = dom.window;
+    const el = win.document.getElementById('measure');
+    assert.strictEqual(el.getBoundingClientRect().width, 0, 'jsdom 默认宽度为 0');
+    const restore = installLayoutShim(win, { viewportWidth: 1280 });
+    assert.strictEqual(el.getBoundingClientRect().width, 1280);
+    assert.strictEqual(win.innerWidth, 1280);
+    el.style.width = '600px';
+    el.style.height = '240px';
+    assert.strictEqual(el.getBoundingClientRect().width, 600);
+    assert.strictEqual(el.getBoundingClientRect().height, 240);
+    restore();
+    assert.strictEqual(el.getBoundingClientRect().width, 0);
+    win.close();
+  });
+
+  it('createDocument 在桌面视口下锁定窄屏 @container 断点并补 body reset', () => {
+    const css = [
+      '@container kne-responsive (max-width: 768px){.card{padding:16px}}',
+      '@container kne-responsive (min-width: 1024px){.card{padding:32px}}'
+    ].join('\n');
+    const doc = createDocument({ html: '<p>hi</p>', css, bodyClassName: 'scope', viewportWidth: 1280 }, { title: 't' });
+    assert.ok(doc.includes('html,body{margin:0;padding:0}'), '应补 body reset 消除默认 8px 白边');
+    assert.ok(doc.includes('<body class="scope">'), '应带回 bodyClassName');
+    assert.ok(doc.includes('@container kne-responsive (min-width: 99999px){.card{padding:16px}}'), '窄屏容器断点应被锁定');
+    assert.ok(doc.includes('@container kne-responsive (min-width: 1024px){.card{padding:32px}}'), '桌面容器断点应保留');
+    assert.strictEqual(normalizeCssForViewport(css, 600), css, '移动端视口保留原始断点');
+    assert.strictEqual(normalizeCssForViewport(css, 1280, false), css, '关闭锁定时保留原始断点');
+    assert.ok(!createDocument({ html: '<p>hi</p>' }, { reset: false }).includes('html,body{margin:0;padding:0}'));
+  });
+
+  it('createDocument 在未内联远程 CSS 时把 link 放在内联样式之后', () => {
+    const doc = createDocument(
+      {
+        html: '<p>hi</p>',
+        css: '.ant-flex{padding:0}',
+        inlineRemoteCss: false,
+        remoteCssLinks: ['https://cdn.example/remote.css']
+      },
+      { title: 't', reset: false }
+    );
+    const styleIdx = doc.indexOf('<style>');
+    const linkIdx = doc.indexOf('<link rel="stylesheet"');
+    assert.ok(styleIdx >= 0 && linkIdx > styleIdx, '远程 CSS link 应排在内联 cssinjs 之后');
   });
 });

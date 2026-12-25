@@ -75,6 +75,8 @@ runtime.dispose();
 | entryFileName | 覆盖 remoteEntry 文件名 | string | remoteEntry.js |
 | themeToken | 主题变量：按 `bodyClassName` 作用域生成 `--primary-color` 及 1–10 阶色（算法与 `components-core:Global` 一致），同时透传给 antd `ConfigProvider` 的 `theme.token`；传 `null` 关闭 | object \| null | `{ colorPrimary: '#4096ff' }` |
 | locale | antd 语言包：传语言包名（加载 `antd/locale/<locale>`，兼容 antd 5/6）、locale 对象或 `null` 关闭；透传给 antd `ConfigProvider.locale`，决定 Pagination 等组件文案 | string \| object \| null | `'zh_CN'` |
+| viewportWidth | 沙箱视口宽度，用于 `Element.getBoundingClientRect()` 与 `window.innerWidth`；低于 768 会触发报告类组件的移动端紧凑 padding。`createDocument` 会据此同步锁定 CSS `@container` 窄屏断点，保证 JS 与 CSS 布局判定一致 | number | `1280` |
+| viewportHeight | 沙箱视口高度，用于 `window.innerHeight` | number | `900` |
 
 ###### Runtime 实例
 
@@ -118,14 +120,15 @@ runtime.dispose();
 | 属性名 | 说明 | 类型 | 默认值 |
 |-----|----|----|-----|
 | html | 静态 HTML 字符串：`string` 模式来自 `renderToString`，`effects` 模式来自 jsdom `createRoot` 挂载后的 `innerHTML` | string | - |
-| css | 按「宿主 CSS → 远程 CSS → 主题变量 → head 动态样式 → cssinjs」顺序合并的样式 | string | - |
+| css | 按「宿主 CSS → 主题变量 → head 动态样式 → cssinjs → 远程 CSS」顺序合并的样式，保证远程 CSS Modules 能覆盖 antd reset | string | - |
 | bodyClassName | 沙箱 `document.body.className`（如 `components-core` 注入的设计 token 作用域类），`createDocument` 会自动带回 `<body>` | string | - |
 | hostCss | 宿主 CSS Modules 文本 | string | - |
 | remoteCssLinks | 沙箱收集到的远程 CSS URL | string[] | - |
 | cssinjsCss | `@ant-design/cssinjs` `extractStyle(cache, true)` 结果 | string | - |
 | remoteCssText | 已内联的远程 CSS 文本 | string | - |
 | inlineRemoteCss | 本次是否内联远程 CSS | boolean | - |
-| stats | `{ durationMs, chunksLoaded, prewarmRounds, remoteCssCount }` | object | - |
+| viewportWidth | 本次渲染使用的视口宽度，供 `createDocument` 同步锁定 CSS 容器断点 | number | `1280` |
+| stats | `{ durationMs, chunksLoaded, prewarmRounds, remoteCssCount, chartImages }` | object | - |
 | warnings | 预热轮数超限等非致命告警 | string[] | - |
 
 ###### createDocument(result, options)
@@ -140,6 +143,9 @@ runtime.dispose();
 | meta | 额外 `<meta name content>` 键值对 | object | {} |
 | bodyId | 包裹 HTML 的容器 id | string | root |
 | bodyClass | 覆盖 `<body class>`，默认取 `result.bodyClassName` | string | result.bodyClassName |
+| viewportWidth | 桌面布局基准宽度，默认继承 `result.viewportWidth`；≥768 时锁定 CSS 中小于该宽度的 `@container (max-width: Npx)` 断点，防止窄预览面板触发移动端 padding 压缩 | number | result.viewportWidth |
+| lockContainerQueries | 是否按 `viewportWidth` 锁定 CSS 容器断点 | boolean | true |
+| reset | 是否注入 `html,body{margin:0;padding:0}` 基础 reset，消除浏览器默认 8px 白边 | boolean | true |
 
 ###### 辅助导出
 
