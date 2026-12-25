@@ -63,7 +63,10 @@ const createDOMMatrixShim = () => {
 
 // 将 jsdom 的全局对象挂到 Node 主上下文；
 // 注意：@kne/remote-loader 的 getOrLoadRemote 直接读 window[remote]，必须在 loadModule 之前安装
-const installGlobals = (win, { shareScope } = {}) => {
+const { installLayoutShim } = require('./layout');
+
+const installGlobals = (win, { shareScope, viewportWidth, viewportHeight } = {}) => {
+  const restoreLayout = installLayoutShim(win, { viewportWidth, viewportHeight });
   // jsdom 的 getComputedStyle 不支持第二参 pseudoElt，antd Table 等组件会传伪元素查询滚动条宽度，
   // 直接抛 "Not implemented: window.computedStyle" 并中断 effect 渲染；忽略伪元素即可。
   const originalWinGetComputedStyle = win.getComputedStyle;
@@ -170,6 +173,7 @@ const installGlobals = (win, { shareScope } = {}) => {
     win.__webpack_share_scopes__ = global.__webpack_share_scopes__;
   }
   return () => {
+    restoreLayout();
     if (typeof originalWinGetComputedStyle === 'function') {
       win.getComputedStyle = originalWinGetComputedStyle;
     }

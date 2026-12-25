@@ -32,8 +32,12 @@ const createRuntime = async (options = {}) => {
 
   const hostRequire = createHostRequire(hostRoot);
   const { shareScope, missing } = createShareScope(hostRequire, { shared });
-  const sandbox = createSandbox({ baseUrl, fetchImpl, cacheDir, timeoutMs });
-  const restoreGlobals = installGlobals(sandbox.win, { shareScope });
+  const sandbox = createSandbox({ baseUrl, fetchImpl, cacheDir, timeoutMs, pixelRatio: options.pixelRatio, canvasFormat: options.canvasFormat });
+  const restoreGlobals = installGlobals(sandbox.win, {
+    shareScope,
+    viewportWidth: options.viewportWidth,
+    viewportHeight: options.viewportHeight
+  });
 
   try {
     const RL = hostRequire('@kne/remote-loader');
@@ -70,6 +74,7 @@ const createRuntime = async (options = {}) => {
           fetchImpl,
           themeToken: options.themeToken === undefined ? DEFAULT_THEME_TOKEN : options.themeToken,
           locale: options.locale === undefined ? DEFAULT_LOCALE : options.locale,
+          viewportWidth: options.viewportWidth === undefined ? 1280 : options.viewportWidth,
           ...renderOptions
         }),
       collectCss: async () => {

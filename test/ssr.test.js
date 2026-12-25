@@ -44,6 +44,10 @@ describe('纯 Node SSR 集成（真实 CDN，无浏览器进程）', () => {
     assert.ok(result.remoteCssLinks.length >= 1, '应收集到远程 CSS link');
     assert.ok(result.cssinjsCss.length > 1000, '应提取 antd cssinjs 样式');
     assert.ok(result.css.length >= result.cssinjsCss.length, '合并 CSS 应包含 cssinjs 样式');
+    const cssinjsIdx = result.css.lastIndexOf(result.cssinjsCss);
+    const remoteCssIdx = result.css.indexOf(result.remoteCssText);
+    assert.ok(cssinjsIdx >= 0 && remoteCssIdx >= 0, '合并 CSS 应同时包含 cssinjs 与远程 CSS');
+    assert.ok(cssinjsIdx < remoteCssIdx, '远程 CSS Modules 应排在 cssinjs 之后，避免 antd reset 覆盖模块 padding');
 
     const doc = createDocument(result, { title: '报告' });
     assert.ok(doc.startsWith('<!doctype html>'));
