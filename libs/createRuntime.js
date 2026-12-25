@@ -32,7 +32,7 @@ const createRuntime = async (options = {}) => {
 
   const hostRequire = createHostRequire(hostRoot);
   const { shareScope, missing } = createShareScope(hostRequire, { shared });
-  const sandbox = createSandbox({ baseUrl, fetchImpl, cacheDir, timeoutMs });
+  const sandbox = createSandbox({ baseUrl, fetchImpl, cacheDir, timeoutMs, pixelRatio: options.pixelRatio });
   const restoreGlobals = installGlobals(sandbox.win, {
     shareScope,
     viewportWidth: options.viewportWidth,

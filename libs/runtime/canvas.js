@@ -31,26 +31,48 @@ const loadNapiCanvas = () => {
   return cachedNapiCanvas;
 };
 
-const installCanvasShim = win => {
+const DEFAULT_PIXEL_RATIO = 2;
+
+const readCanvasSize = canvas => {
+  const styleSize = getSizeFromStyle(canvas, canvas.width, canvas.height);
+  return {
+    width: Math.max(1, canvas.width || styleSize.width),
+    height: Math.max(1, canvas.height || styleSize.height)
+  };
+};
+
+const syncNapiCanvas = (canvas, createCanvas) => {
+  const { width, height } = readCanvasSize(canvas);
+  if (!canvas.__remoteSsrCanvas || canvas.__remoteSsrCanvas.width !== width || canvas.__remoteSsrCanvas.height !== height) {
+    canvas.__remoteSsrCanvas = createCanvas(width, height);
+  }
+  return canvas.__remoteSsrCanvas;
+};
+
+const installCanvasShim = (win, { pixelRatio = DEFAULT_PIXEL_RATIO } = {}) => {
   const napi = loadNapiCanvas();
   if (!napi || !win || !win.HTMLCanvasElement) return () => {};
   const { createCanvas } = napi;
   const canvasProto = win.HTMLCanvasElement.prototype;
   const elementProto = win.HTMLElement.prototype;
   const originalGetContext = canvasProto.getContext;
+  const originalDpr = win.devicePixelRatio;
   const descriptors = new Map();
+  const ratio = Number(pixelRatio) > 0 ? Number(pixelRatio) : DEFAULT_PIXEL_RATIO;
+
+  // jsdom 默认 devicePixelRatio=1，ECharts 会按 CSS 像素 1:1 出图，静态快照在视网膜屏和打印里发糊。
+  // 默认按 2x 绘制：画布像素是显示尺寸的两倍，导出 PNG 后仍用原来的 CSS 宽高展示。
+  try {
+    Object.defineProperty(win, 'devicePixelRatio', { configurable: true, enumerable: true, writable: true, value: ratio });
+  } catch (e) {
+    win.devicePixelRatio = ratio;
+  }
 
   canvasProto.getContext = function (type, ...args) {
     if (type !== '2d' && type !== 'bitmaprenderer') {
       return originalGetContext ? originalGetContext.call(this, type, ...args) : null;
     }
-    if (!this.__remoteSsrCanvas) {
-      const styleSize = getSizeFromStyle(this, this.width, this.height);
-      const width = Math.max(1, this.width || styleSize.width);
-      const height = Math.max(1, this.height || styleSize.height);
-      this.__remoteSsrCanvas = createCanvas(width, height);
-    }
-    return this.__remoteSsrCanvas.getContext('2d', ...args);
+    return syncNapiCanvas(this, createCanvas).getContext('2d', ...args);
   };
 
   // jsdom 的 clientWidth/clientHeight 恒为 0，ECharts 会据此拒绝初始化；
@@ -71,6 +93,11 @@ const installCanvasShim = win => {
 
   return () => {
     canvasProto.getContext = originalGetContext;
+    try {
+      Object.defineProperty(win, 'devicePixelRatio', { configurable: true, enumerable: true, writable: true, value: originalDpr });
+    } catch (e) {
+      win.devicePixelRatio = originalDpr;
+    }
     for (const [prop, descriptor] of descriptors.entries()) {
       if (descriptor) {
         Object.defineProperty(elementProto, prop, descriptor);
@@ -108,4 +135,4 @@ const inlineCanvasAsImages = doc => {
   return count;
 };
 
-module.exports = { installCanvasShim, inlineCanvasAsImages, loadNapiCanvas };
+module.exports = { installCanvasShim, inlineCanvasAsImages, loadNapiCanvas, DEFAULT_PIXEL_RATIO };

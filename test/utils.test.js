@@ -5,6 +5,7 @@ const { ERROR_CODES, RemoteSsrError } = require('../libs/errors');
 const { createThemeCss, parseColor } = require('../libs/render/theme');
 const { createDocument, normalizeCssForViewport } = require('../libs/render/document');
 const { installLayoutShim } = require('../libs/runtime/layout');
+const { installCanvasShim, DEFAULT_PIXEL_RATIO } = require('../libs/runtime/canvas');
 const { JSDOM } = require('jsdom');
 
 const HOST_ROOT = '/Users/linzhipeng/Documents/Github/ai-interview-flowup';
@@ -84,6 +85,26 @@ describe('utils 与 shareScope', () => {
     assert.strictEqual(el.getBoundingClientRect().height, 240);
     restore();
     assert.strictEqual(el.getBoundingClientRect().width, 0);
+    win.close();
+  });
+
+  it('installCanvasShim 默认把 devicePixelRatio 设为 2，并按 canvas 像素尺寸建 2x 画布', () => {
+    const dom = new JSDOM('<!doctype html><html><body><canvas id="chart"></canvas></body></html>');
+    const win = dom.window;
+    assert.strictEqual(win.devicePixelRatio, 1, 'jsdom 默认像素比为 1');
+    const restore = installCanvasShim(win);
+    assert.strictEqual(win.devicePixelRatio, DEFAULT_PIXEL_RATIO);
+    const canvas = win.document.getElementById('chart');
+    canvas.style.width = '200px';
+    canvas.style.height = '100px';
+    canvas.width = 400;
+    canvas.height = 200;
+    const ctx = canvas.getContext('2d');
+    assert.ok(ctx, '应返回 2d context');
+    assert.strictEqual(canvas.__remoteSsrCanvas.width, 400);
+    assert.strictEqual(canvas.__remoteSsrCanvas.height, 200);
+    restore();
+    assert.strictEqual(win.devicePixelRatio, 1);
     win.close();
   });
 
