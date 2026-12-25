@@ -70,7 +70,7 @@ const renderWithEffects = async ({ element, React, StyleProvider, hostRequire, s
       let previous = 0;
       for (let i = 0; i < 60; i++) {
         await delay(50);
-        const count = container.querySelectorAll('canvas').length;
+        const count = container.querySelectorAll('canvas, [_echarts_instance_] svg').length;
         if (count && count === previous) stable++;
         else stable = 0;
         previous = count;
@@ -79,7 +79,7 @@ const renderWithEffects = async ({ element, React, StyleProvider, hostRequire, s
     }
     // 把 jsdom 中真实绘制的 canvas（ECharts 等）异步导出为 base64 PNG <img>，
     // 这样最终 HTML 是纯静态图片，Prince 等排版引擎无需处理 canvas。
-    const chartImages = inlineCanvasAsImages(doc);
+    const chartImages = inlineCanvasAsImages(doc) || container.querySelectorAll('[_echarts_instance_] svg').length;
     if (chartImages) html = container.innerHTML;
     // unmount 可能清理 StyleProvider 的缓存关联，需在卸载前提取 cssinjs
     const cssinjsCss = extractStyle(styleCache, true);

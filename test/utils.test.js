@@ -5,7 +5,7 @@ const { ERROR_CODES, RemoteSsrError } = require('../libs/errors');
 const { createThemeCss, parseColor } = require('../libs/render/theme');
 const { createDocument, normalizeCssForViewport } = require('../libs/render/document');
 const { installLayoutShim } = require('../libs/runtime/layout');
-const { installCanvasShim, DEFAULT_PIXEL_RATIO } = require('../libs/runtime/canvas');
+const { installCanvasShim, inlineCanvasAsImages, installEchartsSvgRenderer, DEFAULT_PIXEL_RATIO, DEFAULT_SVG_PIXEL_RATIO } = require('../libs/runtime/canvas');
 const { JSDOM } = require('jsdom');
 
 const HOST_ROOT = '/Users/linzhipeng/Documents/Github/ai-interview-flowup';
@@ -88,11 +88,11 @@ describe('utils 与 shareScope', () => {
     win.close();
   });
 
-  it('installCanvasShim 默认把 devicePixelRatio 设为 2，并按 canvas 像素尺寸建 2x 画布', () => {
+  it('canvasFormat=png 时把 devicePixelRatio 设为 2，并按 canvas 像素尺寸建 2x 画布', () => {
     const dom = new JSDOM('<!doctype html><html><body><canvas id="chart"></canvas></body></html>');
     const win = dom.window;
     assert.strictEqual(win.devicePixelRatio, 1, 'jsdom 默认像素比为 1');
-    const restore = installCanvasShim(win);
+    const restore = installCanvasShim(win, { canvasFormat: 'png' });
     assert.strictEqual(win.devicePixelRatio, DEFAULT_PIXEL_RATIO);
     const canvas = win.document.getElementById('chart');
     canvas.style.width = '200px';
@@ -105,6 +105,56 @@ describe('utils 与 shareScope', () => {
     assert.strictEqual(canvas.__remoteSsrCanvas.height, 200);
     restore();
     assert.strictEqual(win.devicePixelRatio, 1);
+    win.close();
+  });
+
+  it('默认 canvasFormat 为 svg，像素比为 1，并把 canvas 换成内联 SVG', () => {
+    const dom = new JSDOM('<!doctype html><html><body><canvas id="chart"></canvas></body></html>');
+    const win = dom.window;
+    const restore = installCanvasShim(win);
+    assert.strictEqual(win.devicePixelRatio, DEFAULT_SVG_PIXEL_RATIO);
+    const canvas = win.document.getElementById('chart');
+    canvas.style.width = '200px';
+    canvas.style.height = '100px';
+    canvas.width = 200;
+    canvas.height = 100;
+    const ctx = canvas.getContext('2d');
+    assert.ok(ctx, '应返回 2d context');
+    ctx.fillStyle = '#3366ff';
+    ctx.fillRect(8, 8, 40, 20);
+    assert.strictEqual(typeof canvas.__remoteSsrCanvas.getContent, 'function');
+    const replaced = inlineCanvasAsImages(win.document);
+    assert.strictEqual(replaced, 1);
+    const svg = win.document.querySelector('svg');
+    assert.ok(svg, '应替换为 svg');
+    assert.strictEqual(win.document.querySelector('canvas'), null);
+    assert.strictEqual(svg.getAttribute('style'), 'width: 200px; height: 100px;');
+    assert.ok(svg.outerHTML.includes('<path') || svg.outerHTML.includes('<rect') || svg.outerHTML.includes('<text'), 'SVG 应包含绘制结果');
+    assert.ok(!win.document.body.innerHTML.includes('data:image/png'), 'SVG 模式不应再写入 PNG base64');
+    restore();
+    win.close();
+  });
+
+  it('installEchartsSvgRenderer 把 init 切到 svg，并关闭动画', () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    const win = dom.window;
+    const calls = [];
+    win.echarts = {
+      init(el, theme, opts) {
+        calls.push(opts);
+        return {
+          setOption(option) {
+            calls.push(option);
+          }
+        };
+      }
+    };
+    const restore = installEchartsSvgRenderer(win);
+    const chart = win.echarts.init({}, null, { renderer: 'canvas' });
+    chart.setOption({ animation: true, series: [] });
+    assert.strictEqual(calls[0].renderer, 'svg');
+    assert.strictEqual(calls[1].animation, false);
+    restore();
     win.close();
   });
 

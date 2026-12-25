@@ -50,7 +50,8 @@ runtime.dispose();
 | locale | antd 语言包：传语言包名（加载 `antd/locale/<locale>`，兼容 antd 5/6）、locale 对象或 `null` 关闭；透传给 antd `ConfigProvider.locale`，决定 Pagination 等组件文案 | string \| object \| null | `'zh_CN'` |
 | viewportWidth | 沙箱视口宽度，用于 `Element.getBoundingClientRect()` 与 `window.innerWidth`；低于 768 会触发报告类组件的移动端紧凑 padding。`createDocument` 会据此同步锁定 CSS `@container` 窄屏断点，保证 JS 与 CSS 布局判定一致 | number | `1280` |
 | viewportHeight | 沙箱视口高度，用于 `window.innerHeight` | number | `900` |
-| pixelRatio | 画布像素比，写入 `window.devicePixelRatio`。ECharts 按该倍率绘制，导出 PNG 为显示尺寸的对应倍数，避免静态图发糊 | number | `2` |
+| pixelRatio | 画布像素比，写入 `window.devicePixelRatio`。PNG 模式下 ECharts 按该倍率绘制，导出图为显示尺寸的对应倍数；SVG 模式默认 `1`，因为矢量图不依赖像素倍率 | number | PNG 为 `2`，SVG 为 `1` |
+| canvasFormat | 画布导出格式。`svg` 在检测到 `window.echarts` 时改用 ECharts SVG renderer，并关闭动画，输出内联 `<svg>`。其余 canvas 仍导出为 SVG 节点。`png` 输出 base64 PNG `<img>` | `'png' \| 'svg'` | `'svg'` |
 
 ### Runtime 实例
 
